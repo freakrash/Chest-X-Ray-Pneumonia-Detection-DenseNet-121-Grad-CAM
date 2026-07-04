@@ -1,0 +1,94 @@
+"""Grad-CAM heatmaps — show WHERE the model looks when predicting pneumonia.
+
+Interpretability is essential for clinical ML: radiologists need to verify
+the model attends to pathology, not artifacts (tubes, markers, text).
+
+Usage:
+    python -m src.gradcam --checkpoint checkpoints/best.pt \
+        --images data/test/PNEUMONIA --n 4 --out figures
+"""
+
+import argparse
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import torch
+import torch.nn.functional as F
+from PIL import Image
+from torchvision import transforms
+
+from .train import MEAN, STD, build_model
+
+
+class GradCAM:
+    def __init__(self, model: torch.nn.Module, target_layer: torch.nn.Module):
+        self.model = model
+        self.activations = None
+        self.gradients = None
+        target_layer.register_forward_hook(self._save_activation)
+        target_layer.register_full_backward_hook(self._save_gradient)
+
+    def _save_activation(self, module, inp, out):
+        self.activations = out.detach()
+
+    def _save_gradient(self, module, grad_in, grad_out):
+        self.gradients = grad_out[0].detach()
+
+    def __call__(self, x: torch.Tensor, class_idx: int = 1) -> np.ndarray:
+        self.model.zero_grad()
+        logits = self.model(x)
+        logits[0, class_idx].backward()
+        weights = self.gradients.mean(dim=(2, 3), keepdim=True)  # GAP over gradients
+        cam = F.relu((weights * self.activations).sum(dim=1, keepdim=True))
+        cam = F.interpolate(cam, size=x.shape[2:], mode="bilinear", align_corners=False)
+        cam = cam[0, 0].cpu().numpy()
+        return (cam - cam.min()) / (cam.max() - cam.min() + 1e-8)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--checkpoint", required=True)
+    p.add_argument("--images", required=True, help="Folder of X-ray images")
+    p.add_argument("--n", type=int, default=4)
+    p.add_argument("--out", default="figures")
+    args = p.parse_args()
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = build_model().to(device)
+    model.load_state_dict(torch.load(args.checkpoint, map_location=device))
+    model.eval()
+    cam = GradCAM(model, model.features.denseblock4)
+
+    tf = transforms.Compose([
+        transforms.Resize((224, 224)),
+        transforms.ToTensor(),
+        transforms.Normalize(MEAN, STD),
+    ])
+
+    paths = sorted(Path(args.images).glob("*.jpeg"))[: args.n]
+    Path(args.out).mkdir(exist_ok=True)
+    fig, axes = plt.subplots(2, len(paths), figsize=(4 * len(paths), 8))
+
+    for i, path in enumerate(paths):
+        img = Image.open(path).convert("RGB")
+        x = tf(img).unsqueeze(0).to(device)
+        with torch.no_grad():
+            prob = torch.softmax(model(x), 1)[0, 1].item()
+        heat = cam(x)
+
+        axes[0, i].imshow(img.resize((224, 224)), cmap="gray")
+        axes[0, i].set_title(f"P(pneumonia) = {prob:.2f}")
+        axes[1, i].imshow(img.resize((224, 224)))
+        axes[1, i].imshow(heat, cmap="jet", alpha=0.4)
+        for ax in (axes[0, i], axes[1, i]):
+            ax.axis("off")
+
+    plt.tight_layout()
+    out = Path(args.out) / "gradcam.png"
+    plt.savefig(out, dpi=150, bbox_inches="tight")
+    print(f"Saved {out}")
+
+
+if __name__ == "__main__":
+    main()
