@@ -1,0 +1,22 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+
+# Dataset: the Kaggle chest X-ray images are downloaded separately into
+# ./data and must never be committed
+data/
+
+# Training outputs (src/train.py writes checkpoints/best.pt)
+checkpoints/
+*.pt
+*.pth
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/
