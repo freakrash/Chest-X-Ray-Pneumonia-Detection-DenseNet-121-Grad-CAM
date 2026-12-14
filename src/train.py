@@ -19,9 +19,15 @@ from torchvision import datasets, models, transforms
 MEAN, STD = [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]
 
 
-def build_model(num_classes: int = 2) -> nn.Module:
-    """DenseNet-121 — the standard backbone for chest X-ray work (CheXNet)."""
-    model = models.densenet121(weights=models.DenseNet121_Weights.IMAGENET1K_V1)
+def build_model(num_classes: int = 2, pretrained: bool = True) -> nn.Module:
+    """DenseNet-121 — the standard backbone for chest X-ray work (CheXNet).
+
+    With `pretrained=True` the ImageNet weights are downloaded by torchvision on
+    first use. `pretrained=False` gives a randomly initialised network without
+    any download; the tests use it.
+    """
+    weights = models.DenseNet121_Weights.IMAGENET1K_V1 if pretrained else None
+    model = models.densenet121(weights=weights)
     model.classifier = nn.Linear(model.classifier.in_features, num_classes)
     return model
 
