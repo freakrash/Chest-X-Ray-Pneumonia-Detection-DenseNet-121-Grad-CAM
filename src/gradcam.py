@@ -22,25 +22,43 @@ from .train import MEAN, STD, build_model
 
 
 class GradCAM:
+    """Grad-CAM for one image and one class (Selvaraju et al., 2017).
+
+    A forward hook keeps the output of `target_layer` (the activations, with
+    their autograd graph), and the gradient of the class logit with respect to
+    those activations is taken with `torch.autograd.grad`. Nothing is written
+    into the parameters' `.grad`, so no `zero_grad()` is needed, and no module
+    backward hook is used: a full backward hook on the target layer warns
+    whenever the layer's input needs no gradient (a first layer fed with the
+    image), even though its `grad_output` is correct. Gradients are enabled
+    inside `__call__`, so it can be called from a `torch.no_grad()` block.
+    """
+
     def __init__(self, model: torch.nn.Module, target_layer: torch.nn.Module):
         self.model = model
-        self.activations = None
-        self.gradients = None
+        self._activations = None
         target_layer.register_forward_hook(self._save_activation)
-        target_layer.register_full_backward_hook(self._save_gradient)
 
     def _save_activation(self, module, inp, out):
-        self.activations = out.detach()
-
-    def _save_gradient(self, module, grad_in, grad_out):
-        self.gradients = grad_out[0].detach()
+        self._activations = out
 
     def __call__(self, x: torch.Tensor, class_idx: int = 1) -> np.ndarray:
-        self.model.zero_grad()
-        logits = self.model(x)
-        logits[0, class_idx].backward()
-        weights = self.gradients.mean(dim=(2, 3), keepdim=True)  # GAP over gradients
-        cam = F.relu((weights * self.activations).sum(dim=1, keepdim=True))
+        self._activations = None
+        with torch.enable_grad():
+            logits = self.model(x)
+            activations, self._activations = self._activations, None
+            if activations is None:
+                raise RuntimeError("the target layer was not run in the forward pass")
+            if not activations.requires_grad:
+                raise RuntimeError(
+                    "the output of the target layer does not require a gradient "
+                    "(its parameters and input are all frozen), so Grad-CAM cannot "
+                    "differentiate the logit with respect to it"
+                )
+            (gradients,) = torch.autograd.grad(logits[0, class_idx], activations)
+        activations = activations.detach()
+        weights = gradients.mean(dim=(2, 3), keepdim=True)  # GAP over gradients
+        cam = F.relu((weights * activations).sum(dim=1, keepdim=True))
         cam = F.interpolate(cam, size=x.shape[2:], mode="bilinear", align_corners=False)
         cam = cam[0, 0].cpu().numpy()
         return (cam - cam.min()) / (cam.max() - cam.min() + 1e-8)

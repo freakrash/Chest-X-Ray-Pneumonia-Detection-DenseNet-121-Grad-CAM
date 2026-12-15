@@ -6,6 +6,8 @@ DenseNet tests use a randomly initialised network on a random image. They check
 the computation, not where a trained model looks.
 """
 
+import warnings
+
 import numpy as np
 import pytest
 import torch
@@ -89,6 +91,48 @@ def test_map_is_upsampled_to_the_input_size():
     torch.manual_seed(0)
     heat = GradCAM(model, model[0])(torch.randn(1, 3, 16, 24), class_idx=1)
     assert heat.shape == (16, 24)
+
+
+# --- the gradient is taken without a module backward hook ------------------
+
+def test_no_warning_when_the_target_layer_input_needs_no_gradient():
+    # The image itself needs no gradient. A full backward hook on the first
+    # layer would then warn that it "is firing when gradients are computed
+    # with respect to module outputs since no inputs require gradients".
+    # Here any warning is turned into an error, and the map must still be
+    # the hand-computed one.
+    model = ToyNet(head=[[0.0, 0.0], [1.0, -1.0]])
+    assert not ramp_input().requires_grad
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        heat = GradCAM(model, model.layer)(ramp_input(), class_idx=1)
+    np.testing.assert_allclose(heat, np.tile([0.0, 0.0, 0.5, 1.0], (4, 1)), atol=TOL)
+
+
+def test_parameter_gradients_are_left_untouched():
+    # The class logit is differentiated with respect to the activations only;
+    # nothing is accumulated into the parameters' .grad.
+    model = ToyNet(head=[[0.0, 0.0], [1.0, -1.0]])
+    GradCAM(model, model.layer)(ramp_input(), class_idx=1)
+    assert all(p.grad is None for p in model.parameters())
+
+
+def test_map_can_be_computed_inside_a_no_grad_block():
+    model = ToyNet(head=[[0.0, 0.0], [1.0, -1.0]])
+    cam = GradCAM(model, model.layer)
+    with torch.no_grad():
+        heat = cam(ramp_input(), class_idx=1)
+    np.testing.assert_allclose(heat, np.tile([0.0, 0.0, 0.5, 1.0], (4, 1)), atol=TOL)
+
+
+def test_frozen_target_layer_is_refused_with_a_clear_error():
+    # With every parameter frozen and an input that needs no gradient there is
+    # nothing to differentiate; this must raise, not return a map of zeros.
+    model = ToyNet(head=[[0.0, 0.0], [1.0, -1.0]])
+    for p in model.parameters():
+        p.requires_grad_(False)
+    with pytest.raises(RuntimeError, match="does not require a gradient"):
+        GradCAM(model, model.layer)(ramp_input(), class_idx=1)
 
 
 # --- DenseNet-121, as used by src/gradcam.py ---------------------------------
