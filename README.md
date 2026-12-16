@@ -34,7 +34,7 @@ python -m src.evaluate --data-root ./data --checkpoint checkpoints/best.pt
 python -m src.gradcam  --checkpoint checkpoints/best.pt --images data/test/PNEUMONIA
 ```
 
-`src.train` downloads the ImageNet DenseNet-121 weights through torchvision on first use and writes `checkpoints/best.pt`. `src.evaluate` writes `figures/roc.png` and `src.gradcam` writes `figures/gradcam.png` (it reads `*.jpeg` files from the given folder).
+`src.train` downloads the ImageNet DenseNet-121 weights through torchvision on first use and writes `checkpoints/best.pt`. `src.evaluate` and `src.gradcam` rebuild the network without that download and take every weight from the checkpoint (`load_checkpoint` in `src/train.py`; a checkpoint that does not fit the network is refused). `src.evaluate` writes `figures/roc.png` and `src.gradcam` writes `figures/gradcam.png` (it reads `*.jpeg` files from the given folder).
 
 ## Tests
 
@@ -49,6 +49,8 @@ The same tests run on every push through GitHub Actions (`.github/workflows/test
 
 `tests/test_gradcam.py` checks the Grad-CAM code without a dataset, a checkpoint or a weight download. On a two-channel toy network the heatmap is compared with a hand-computed map. On a randomly initialised DenseNet-121 and a random image it checks that the heatmap has the size of the input, lies in [0, 1] and is not constant. These tests show that the computation is correct; they say nothing about where a trained model looks.
 
+`tests/test_checkpoint.py` saves a randomly initialised DenseNet-121 the way `src.train` saves `best.pt` and loads it back with `load_checkpoint`: every parameter and buffer equals the saved one, the model is in eval mode and gives the same outputs, no ImageNet weights are requested, and a checkpoint with a different head or a missing weight is refused.
+
 ## Structure
 
 ```
@@ -57,7 +59,8 @@ src/
   evaluate.py  # AUROC, sensitivity/specificity, ROC curve
   gradcam.py   # Grad-CAM interpretability heatmaps
 tests/
-  test_gradcam.py  # Known-value and shape/range tests for Grad-CAM
+  test_gradcam.py     # Known-value and shape/range tests for Grad-CAM
+  test_checkpoint.py  # Checkpoint loading: exact weights, eval mode, no download
 ```
 
 ## Notes

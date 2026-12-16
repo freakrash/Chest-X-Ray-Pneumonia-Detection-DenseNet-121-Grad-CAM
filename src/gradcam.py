@@ -18,7 +18,7 @@ import torch.nn.functional as F
 from PIL import Image
 from torchvision import transforms
 
-from .train import MEAN, STD, build_model
+from .train import MEAN, STD, load_checkpoint
 
 
 class GradCAM:
@@ -73,9 +73,7 @@ def main():
     args = p.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = build_model().to(device)
-    model.load_state_dict(torch.load(args.checkpoint, map_location=device))
-    model.eval()
+    model = load_checkpoint(args.checkpoint, device)
     cam = GradCAM(model, model.features.denseblock4)
 
     tf = transforms.Compose([

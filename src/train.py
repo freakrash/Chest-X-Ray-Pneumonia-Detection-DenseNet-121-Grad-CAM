@@ -32,6 +32,20 @@ def build_model(num_classes: int = 2, pretrained: bool = True) -> nn.Module:
     return model
 
 
+def load_checkpoint(path: "str | Path", device: str) -> nn.Module:
+    """Rebuild the network and load a state dict saved by `main()`, in eval mode.
+
+    The network is built with `pretrained=False`: loading is strict, so every
+    parameter and buffer is overwritten by the checkpoint, and downloading the
+    ImageNet weights first would change nothing. A checkpoint from a different
+    architecture or head raises instead of being loaded in part.
+    """
+    model = build_model(pretrained=False)
+    state = torch.load(path, map_location=device, weights_only=True)
+    model.load_state_dict(state)
+    return model.to(device).eval()
+
+
 def get_loaders(root: str, batch_size: int):
     train_tf = transforms.Compose([
         transforms.Resize((256, 256)),

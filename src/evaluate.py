@@ -14,7 +14,7 @@ from sklearn.metrics import (confusion_matrix, roc_auc_score, roc_curve)
 from torch.utils.data import DataLoader
 from torchvision import datasets, transforms
 
-from .train import MEAN, STD, build_model
+from .train import MEAN, STD, load_checkpoint
 
 
 def main():
@@ -33,9 +33,7 @@ def main():
     ds = datasets.ImageFolder(Path(args.data_root) / "test", tf)
     dl = DataLoader(ds, batch_size=32, num_workers=4)
 
-    model = build_model().to(device)
-    model.load_state_dict(torch.load(args.checkpoint, map_location=device))
-    model.eval()
+    model = load_checkpoint(args.checkpoint, device)
 
     probs, labels = [], []
     with torch.no_grad():
