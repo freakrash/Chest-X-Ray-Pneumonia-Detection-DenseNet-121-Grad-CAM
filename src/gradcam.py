@@ -6,6 +6,9 @@ the model attends to pathology, not artifacts (tubes, markers, text).
 Usage:
     python -m src.gradcam --checkpoint checkpoints/best.pt \
         --images data/test/PNEUMONIA --n 4 --out figures
+
+`main()` also takes its arguments as a list, so the script can be run from a
+test, and returns the images it drew with their predicted probabilities.
 """
 
 import argparse
@@ -64,13 +67,19 @@ class GradCAM:
         return (cam - cam.min()) / (cam.max() - cam.min() + 1e-8)
 
 
-def main():
+def main(argv=None) -> list:
+    """Draw Grad-CAM heatmaps for the first `n` images of a folder.
+
+    `argv` is the list of command-line arguments; `None` means `sys.argv[1:]`.
+    Returns one `(path, P(pneumonia))` pair per image drawn, in the order of
+    the columns of the saved figure.
+    """
     p = argparse.ArgumentParser()
     p.add_argument("--checkpoint", required=True)
     p.add_argument("--images", required=True, help="Folder of X-ray images")
     p.add_argument("--n", type=int, default=4)
     p.add_argument("--out", default="figures")
-    args = p.parse_args()
+    args = p.parse_args(argv)
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = load_checkpoint(args.checkpoint, device)
@@ -86,12 +95,14 @@ def main():
     Path(args.out).mkdir(exist_ok=True)
     fig, axes = plt.subplots(2, len(paths), figsize=(4 * len(paths), 8))
 
+    drawn = []
     for i, path in enumerate(paths):
         img = Image.open(path).convert("RGB")
         x = tf(img).unsqueeze(0).to(device)
         with torch.no_grad():
             prob = torch.softmax(model(x), 1)[0, 1].item()
         heat = cam(x)
+        drawn.append((path, prob))
 
         axes[0, i].imshow(img.resize((224, 224)), cmap="gray")
         axes[0, i].set_title(f"P(pneumonia) = {prob:.2f}")
@@ -103,7 +114,9 @@ def main():
     plt.tight_layout()
     out = Path(args.out) / "gradcam.png"
     plt.savefig(out, dpi=150, bbox_inches="tight")
+    plt.close(fig)
     print(f"Saved {out}")
+    return drawn
 
 
 if __name__ == "__main__":

@@ -34,7 +34,7 @@ python -m src.evaluate --data-root ./data --checkpoint checkpoints/best.pt
 python -m src.gradcam  --checkpoint checkpoints/best.pt --images data/test/PNEUMONIA
 ```
 
-`src.train` downloads the ImageNet DenseNet-121 weights through torchvision on first use and writes `checkpoints/best.pt`. `src.evaluate` and `src.gradcam` rebuild the network without that download and take every weight from the checkpoint (`load_checkpoint` in `src/train.py`; a checkpoint that does not fit the network is refused). `src.evaluate` writes `figures/roc.png` and `src.gradcam` writes `figures/gradcam.png` (it reads `*.jpeg` files from the given folder).
+`src.train` downloads the ImageNet DenseNet-121 weights through torchvision on first use and writes `checkpoints/best.pt`. `src.evaluate` and `src.gradcam` rebuild the network without that download and take every weight from the checkpoint (`load_checkpoint` in `src/train.py`; a checkpoint that does not fit the network is refused). `src.evaluate` writes `figures/roc.png` and `src.gradcam` writes `figures/gradcam.png` (it reads `*.jpeg` files from the given folder). `src.evaluate` loads the test split with 4 DataLoader worker processes; `--num-workers 0` loads it in the main process. Both scripts can also be called from Python: `main()` takes the command-line arguments as a list and returns what it reports (`src.evaluate` the metrics, `src.gradcam` the images drawn with their P(pneumonia)).
 
 ## Tests
 
@@ -51,6 +51,8 @@ The same tests run on every push through GitHub Actions (`.github/workflows/test
 
 `tests/test_checkpoint.py` saves a randomly initialised DenseNet-121 the way `src.train` saves `best.pt` and loads it back with `load_checkpoint`: every parameter and buffer equals the saved one, the model is in eval mode and gives the same outputs, no ImageNet weights are requested, and a checkpoint with a different head or a missing weight is refused.
 
+`tests/test_scripts.py` runs `src.evaluate` and `src.gradcam` end to end on a temporary folder of random JPEGs in the expected layout and a randomly initialised DenseNet-121 saved the same way: both scripts run through on the CPU, write `roc.png` and `gradcam.png`, and download nothing. The confusion-matrix counts, sensitivity, specificity and AUROC reported by `src.evaluate` are checked against the same quantities computed one image at a time from the loaded model (its classifier bias is shifted so that predictions fall on both sides of the 0.5 threshold), and the P(pneumonia) shown over each Grad-CAM heatmap is checked against the same per-image values. The training script has no such test yet.
+
 ## Structure
 
 ```
@@ -61,6 +63,7 @@ src/
 tests/
   test_gradcam.py     # Known-value and shape/range tests for Grad-CAM
   test_checkpoint.py  # Checkpoint loading: exact weights, eval mode, no download
+  test_scripts.py     # End-to-end run of evaluate.py and gradcam.py on random JPEGs
 ```
 
 ## Notes
