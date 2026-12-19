@@ -67,19 +67,43 @@ class GradCAM:
         return (cam - cam.min()) / (cam.max() - cam.min() + 1e-8)
 
 
+def positive_int(text: str) -> int:
+    """argparse type for `--n`: an integer of at least 1."""
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
+    return value
+
+
 def main(argv=None) -> list:
     """Draw Grad-CAM heatmaps for the first `n` images of a folder.
 
     `argv` is the list of command-line arguments; `None` means `sys.argv[1:]`.
     Returns one `(path, P(pneumonia))` pair per image drawn, in the order of
-    the columns of the saved figure.
+    the columns of the saved figure. Raises `FileNotFoundError` if `--images`
+    is not a folder or holds no `*.jpeg` file, and `--n` below 1 is an
+    argument error; nothing is written in either case.
     """
     p = argparse.ArgumentParser()
     p.add_argument("--checkpoint", required=True)
-    p.add_argument("--images", required=True, help="Folder of X-ray images")
-    p.add_argument("--n", type=int, default=4)
+    p.add_argument("--images", required=True,
+                   help="Folder of X-ray images; its *.jpeg files are read")
+    p.add_argument("--n", type=positive_int, default=4,
+                   help="Number of images to draw, taken from the start of the sorted "
+                        "file list (default 4; every file if the folder has fewer)")
     p.add_argument("--out", default="figures")
     args = p.parse_args(argv)
+
+    # Check the input before loading the model: Path.glob on a folder that does
+    # not exist yields nothing without an error, and matplotlib cannot lay out a
+    # figure with zero columns, so both cases used to fail with an unrelated
+    # message after the checkpoint had been loaded.
+    folder = Path(args.images)
+    if not folder.is_dir():
+        raise FileNotFoundError(f"image folder not found: {folder}")
+    paths = sorted(folder.glob("*.jpeg"))[: args.n]
+    if not paths:
+        raise FileNotFoundError(f"no *.jpeg file in {folder}")
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = load_checkpoint(args.checkpoint, device)
@@ -91,9 +115,11 @@ def main(argv=None) -> list:
         transforms.Normalize(MEAN, STD),
     ])
 
-    paths = sorted(Path(args.images).glob("*.jpeg"))[: args.n]
     Path(args.out).mkdir(exist_ok=True)
-    fig, axes = plt.subplots(2, len(paths), figsize=(4 * len(paths), 8))
+    # squeeze=False keeps `axes` two-dimensional (2 rows x len(paths) columns)
+    # for a single image too; by default plt.subplots(2, 1) returns a
+    # one-dimensional array and axes[0, i] below fails.
+    fig, axes = plt.subplots(2, len(paths), figsize=(4 * len(paths), 8), squeeze=False)
 
     drawn = []
     for i, path in enumerate(paths):

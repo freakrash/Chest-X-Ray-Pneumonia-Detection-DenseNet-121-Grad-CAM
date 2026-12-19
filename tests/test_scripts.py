@@ -196,3 +196,65 @@ def test_gradcam_shows_the_probability_of_the_loaded_model_over_each_image(
     assert len(drawn) == N_PNEUMONIA
     np.testing.assert_allclose([prob for _, prob in drawn], pneumonia_probs, atol=1e-6)
     assert all(0.0 <= prob <= 1.0 for _, prob in drawn)
+
+
+# --- src.gradcam: the edges of --n and --images ------------------------------
+
+def test_gradcam_draws_a_single_image_with_n_1(data_root, checkpoint, tmp_path):
+    # With one column, plt.subplots(2, 1) returns a one-dimensional axes array
+    # unless squeeze=False is passed, and the script indexes axes[row, column].
+    folder = data_root / "test" / "PNEUMONIA"
+    out = tmp_path / "figures"
+    drawn = run_gradcam(checkpoint, folder, n=1, out=out)
+
+    assert_is_png(out / "gradcam.png")
+    assert [path for path, _ in drawn] == sorted(folder.glob("*.jpeg"))[:1]
+
+
+def test_gradcam_draws_every_image_when_n_exceeds_the_folder(data_root, checkpoint, tmp_path):
+    folder = data_root / "test" / "NORMAL"
+    drawn = run_gradcam(checkpoint, folder, n=N_NORMAL + 5, out=tmp_path / "figures")
+
+    assert [path for path, _ in drawn] == sorted(folder.glob("*.jpeg"))
+    assert len(drawn) == N_NORMAL
+
+
+@pytest.mark.parametrize("contents", ["nothing", "other extensions"])
+def test_gradcam_refuses_a_folder_without_jpeg_files(checkpoint, tmp_path, contents):
+    # A folder without *.jpeg files used to reach matplotlib, which failed with
+    # "Number of columns must be a positive integer, not 0". Files with other
+    # extensions do not count: the script reads *.jpeg only (the Kaggle layout).
+    folder = tmp_path / "images"
+    folder.mkdir()
+    if contents == "other extensions":
+        for name in ("scan.jpg", "scan.png"):
+            Image.fromarray(np.zeros((SIZE, SIZE), dtype=np.uint8), mode="L").save(folder / name)
+    out = tmp_path / "figures"
+
+    with pytest.raises(FileNotFoundError, match=r"no \*\.jpeg file in "):
+        run_gradcam(checkpoint, folder, n=4, out=out)
+    assert not out.exists(), "the script created the output folder before failing"
+
+
+def test_gradcam_refuses_a_missing_image_folder(checkpoint, tmp_path):
+    # Path.glob on a folder that does not exist yields nothing without an error,
+    # so a mistyped --images used to fail the same way as an empty folder.
+    folder = tmp_path / "no_such_folder"
+    out = tmp_path / "figures"
+
+    with pytest.raises(FileNotFoundError, match="image folder not found"):
+        run_gradcam(checkpoint, folder, n=4, out=out)
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("n", [0, -1])
+def test_gradcam_refuses_n_below_1(data_root, checkpoint, tmp_path, n, capsys):
+    # --n 0 used to reach matplotlib with zero columns, and a negative --n
+    # silently dropped images from the end of the list (paths[:-1]).
+    out = tmp_path / "figures"
+
+    with pytest.raises(SystemExit) as exit_info:
+        run_gradcam(checkpoint, data_root / "test" / "PNEUMONIA", n=n, out=out)
+    assert exit_info.value.code == 2            # argparse's usage error
+    assert "--n" in capsys.readouterr().err
+    assert not out.exists()
