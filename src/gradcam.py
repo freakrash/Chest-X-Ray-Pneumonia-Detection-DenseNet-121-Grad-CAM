@@ -46,6 +46,17 @@ class GradCAM:
         self._activations = out
 
     def __call__(self, x: torch.Tensor, class_idx: int = 1) -> np.ndarray:
+        """The Grad-CAM map at the input size, rescaled to [0, 1] by `rescale`.
+
+        A map that is zero (or constant) everywhere comes back as all zeros, the
+        same as a map with no support at all; use `raw` and `describe_map` to
+        tell such a map apart from a real one.
+        """
+        return rescale(self.raw(x, class_idx))
+
+    def raw(self, x: torch.Tensor, class_idx: int = 1) -> np.ndarray:
+        """The Grad-CAM map at the input size before rescaling: non-negative,
+        and exactly 0 at every pixel when no region supports `class_idx`."""
         self._activations = None
         with torch.enable_grad():
             logits = self.model(x)
@@ -63,8 +74,44 @@ class GradCAM:
         weights = gradients.mean(dim=(2, 3), keepdim=True)  # GAP over gradients
         cam = F.relu((weights * activations).sum(dim=1, keepdim=True))
         cam = F.interpolate(cam, size=x.shape[2:], mode="bilinear", align_corners=False)
-        cam = cam[0, 0].cpu().numpy()
-        return (cam - cam.min()) / (cam.max() - cam.min() + 1e-8)
+        return cam[0, 0].cpu().numpy()
+
+
+def rescale(cam: np.ndarray) -> np.ndarray:
+    """Min-max rescale a raw Grad-CAM map to [0, 1].
+
+    A constant map (all zero included) has no range and comes back as zeros.
+    """
+    return (cam - cam.min()) / (cam.max() - cam.min() + 1e-8)
+
+
+# Relative range below which a positive map counts as constant. Bilinear
+# upsampling of a constant map is constant only up to float32 rounding, so an
+# exact comparison would miss it.
+FLAT_RTOL = 1e-6
+
+
+def is_flat(cam: np.ndarray) -> bool:
+    """True if the raw map `cam` is constant (all zero included) within
+    `FLAT_RTOL` of its maximum, so its rescaled version shows nothing."""
+    top = float(cam.max())
+    return top - float(cam.min()) <= FLAT_RTOL * top
+
+
+def describe_map(cam: np.ndarray) -> str:
+    """Title for a heatmap drawn from the raw (not rescaled) map `cam`.
+
+    Rescaling hides two cases that would otherwise be drawn as an empty
+    overlay that looks like a real map:
+    - every pixel is exactly 0: after the ReLU no region raises the logit of
+      the class, so Grad-CAM has nothing to show;
+    - the map is positive but constant: it does not single out any region.
+    """
+    if float(cam.max()) == 0.0:
+        return "Grad-CAM: all zero (no region supports pneumonia)"
+    if is_flat(cam):
+        return "Grad-CAM: constant (no region singled out)"
+    return "Grad-CAM (pneumonia), scaled to its maximum"
 
 
 def positive_int(text: str) -> int:
@@ -127,13 +174,17 @@ def main(argv=None) -> list:
         x = tf(img).unsqueeze(0).to(device)
         with torch.no_grad():
             prob = torch.softmax(model(x), 1)[0, 1].item()
-        heat = cam(x)
+        raw = cam.raw(x)
+        note = describe_map(raw)
         drawn.append((path, prob))
+        if is_flat(raw):
+            print(f"{path.name}: {note}")
 
         axes[0, i].imshow(img.resize((224, 224)), cmap="gray")
         axes[0, i].set_title(f"P(pneumonia) = {prob:.2f}")
         axes[1, i].imshow(img.resize((224, 224)))
-        axes[1, i].imshow(heat, cmap="jet", alpha=0.4)
+        axes[1, i].imshow(rescale(raw), cmap="jet", alpha=0.4, vmin=0.0, vmax=1.0)
+        axes[1, i].set_title(note, fontsize=9)
         for ax in (axes[0, i], axes[1, i]):
             ax.axis("off")
 

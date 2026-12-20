@@ -198,6 +198,37 @@ def test_gradcam_shows_the_probability_of_the_loaded_model_over_each_image(
     assert all(0.0 <= prob <= 1.0 for _, prob in drawn)
 
 
+def test_gradcam_labels_an_all_zero_map_instead_of_drawing_it_silently(
+        data_root, checkpoint, tmp_path, monkeypatch, capsys):
+    # A random network rarely gives an all-zero map for every image, so the raw
+    # map is replaced by zeros, as Grad-CAM returns when no region supports the
+    # class. The script must still draw the figure, keep the probabilities, and
+    # say for each image that its map is empty.
+    monkeypatch.setattr(gradcam.GradCAM, "raw",
+                        lambda self, x, class_idx=1: np.zeros(x.shape[2:], dtype=np.float32))
+    folder = data_root / "test" / "PNEUMONIA"
+    out = tmp_path / "figures"
+    drawn = run_gradcam(checkpoint, folder, n=2, out=out)
+
+    assert_is_png(out / "gradcam.png")
+    assert len(drawn) == 2
+    printed = capsys.readouterr().out
+    for path, _ in drawn:
+        assert f"{path.name}: Grad-CAM: all zero (no region supports pneumonia)" in printed
+
+
+def test_gradcam_prints_nothing_extra_for_a_varying_map(
+        data_root, checkpoint, tmp_path, monkeypatch, capsys):
+    ramp = np.tile(np.linspace(0.0, 1.0, 224, dtype=np.float32), (224, 1))
+    monkeypatch.setattr(gradcam.GradCAM, "raw", lambda self, x, class_idx=1: ramp)
+    out = tmp_path / "figures"
+    run_gradcam(checkpoint, data_root / "test" / "PNEUMONIA", n=2, out=out)
+
+    printed = capsys.readouterr().out
+    assert "Grad-CAM:" not in printed
+    assert f"Saved {out / 'gradcam.png'}" in printed
+
+
 # --- src.gradcam: the edges of --n and --images ------------------------------
 
 def test_gradcam_draws_a_single_image_with_n_1(data_root, checkpoint, tmp_path):

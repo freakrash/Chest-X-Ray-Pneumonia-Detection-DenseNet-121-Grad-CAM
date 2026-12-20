@@ -13,7 +13,7 @@ import pytest
 import torch
 import torch.nn as nn
 
-from src.gradcam import GradCAM
+from src.gradcam import GradCAM, describe_map, is_flat, rescale
 from src.train import build_model
 
 TOL = 1e-6
@@ -81,6 +81,65 @@ def test_map_is_all_zero_when_no_region_supports_the_class():
 
     assert np.isfinite(heat).all()
     np.testing.assert_array_equal(heat, np.zeros((4, 4), dtype=np.float32))
+
+
+def test_raw_map_keeps_the_hand_computed_scale():
+    # Before rescaling, the class-1 map is relu(column - 1) / (H * W) with
+    # H * W = 16: 0, 0, 1/16, 2/16 across the columns.
+    model = ToyNet(head=[[0.0, 0.0], [1.0, -1.0]])
+    cam = GradCAM(model, model.layer)
+    raw = cam.raw(ramp_input(), class_idx=1)
+
+    np.testing.assert_allclose(raw, np.tile([0.0, 0.0, 1 / 16, 2 / 16], (4, 1)), atol=TOL)
+    np.testing.assert_allclose(cam(ramp_input(), class_idx=1), rescale(raw), atol=TOL)
+
+
+# --- telling an empty or constant map apart from a real one -------------------
+
+def test_all_zero_map_is_described_as_such():
+    # Same network as the all-zero test above: the rescaled map cannot be told
+    # apart from a map whose minimum is everywhere, but the raw map can.
+    model = ToyNet(head=[[0.0, 0.0], [-1.0, -1.0]])
+    raw = GradCAM(model, model.layer).raw(ramp_input(), class_idx=1)
+
+    np.testing.assert_array_equal(raw, np.zeros((4, 4), dtype=np.float32))
+    assert is_flat(raw)
+    assert describe_map(raw) == "Grad-CAM: all zero (no region supports pneumonia)"
+
+
+def test_constant_positive_map_is_described_as_constant():
+    # Class 1 with weights (0, +1): map = relu(A_1) / 16 = 1/16 everywhere.
+    # It is positive, so not "all zero", but it singles out no region, and
+    # rescaling turns it into zeros as well.
+    model = ToyNet(head=[[0.0, 0.0], [0.0, 1.0]])
+    raw = GradCAM(model, model.layer).raw(ramp_input(), class_idx=1)
+
+    np.testing.assert_allclose(raw, np.full((4, 4), 1 / 16), atol=TOL)
+    np.testing.assert_array_equal(rescale(raw), np.zeros((4, 4), dtype=np.float32))
+    assert is_flat(raw)
+    assert describe_map(raw) == "Grad-CAM: constant (no region singled out)"
+
+
+def test_varying_map_is_described_as_a_real_map():
+    model = ToyNet(head=[[0.0, 0.0], [1.0, -1.0]])
+    raw = GradCAM(model, model.layer).raw(ramp_input(), class_idx=1)
+
+    assert not is_flat(raw)
+    assert describe_map(raw) == "Grad-CAM (pneumonia), scaled to its maximum"
+
+
+def test_flat_check_tolerates_float_rounding_only():
+    # A constant map that picked up float32 rounding still counts as flat; a
+    # map whose range is one part in a thousand of its maximum does not.
+    base = np.full((8, 8), 0.25, dtype=np.float32)
+    rounded = base.copy()
+    rounded[0, 0] = np.nextafter(np.float32(0.25), np.float32(1.0))
+    assert is_flat(rounded)
+
+    varied = base.copy()
+    varied[0, 0] = 0.25 * (1 + 1e-3)
+    assert not is_flat(varied)
+    assert describe_map(varied) == "Grad-CAM (pneumonia), scaled to its maximum"
 
 
 def test_map_is_upsampled_to_the_input_size():
