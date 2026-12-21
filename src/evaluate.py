@@ -65,7 +65,8 @@ def main(argv=None) -> dict:
     print(f"Specificity: {specificity:.4f}")
     print(f"Confusion matrix: TN={tn} FP={fp} FN={fn} TP={tp}")
 
-    Path(args.out).mkdir(exist_ok=True)
+    # parents=True: --out may be a nested folder such as figures/run1.
+    Path(args.out).mkdir(parents=True, exist_ok=True)
     fpr, tpr, _ = roc_curve(labels, probs)
     fig = plt.figure(figsize=(5, 5))
     plt.plot(fpr, tpr, label=f"AUROC = {auroc:.3f}")

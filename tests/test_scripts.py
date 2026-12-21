@@ -169,6 +169,34 @@ def test_evaluate_reports_the_metrics_of_the_loaded_model_at_threshold_half(
     assert metrics["auroc"] == pytest.approx(roc_auc_score(labels, probs), abs=1e-6)
 
 
+def test_evaluate_creates_a_nested_output_folder(data_root, checkpoint, tmp_path):
+    # --out figures/run1 where `figures` does not exist yet: mkdir without
+    # parents=True raised FileNotFoundError after the whole test split had been
+    # evaluated, so the printed metrics were the only output of the run.
+    out = tmp_path / "figures" / "run1"
+    assert not out.parent.exists()
+
+    metrics = run_evaluate(data_root, checkpoint, out)
+
+    assert_is_png(out / "roc.png")
+    assert metrics["tp"] + metrics["fn"] == N_PNEUMONIA
+
+
+def test_evaluate_writes_into_an_output_folder_that_already_exists(
+        data_root, checkpoint, tmp_path):
+    # A second run with the same --out must not fail on the existing folder,
+    # and must leave the other files in it alone.
+    out = tmp_path / "figures" / "run1"
+    out.mkdir(parents=True)
+    other = out / "notes.txt"
+    other.write_text("kept")
+
+    run_evaluate(data_root, checkpoint, out)
+
+    assert_is_png(out / "roc.png")
+    assert other.read_text() == "kept"
+
+
 # --- src.gradcam -------------------------------------------------------------
 
 def test_gradcam_draws_the_first_n_images_and_saves_the_figure(
@@ -227,6 +255,30 @@ def test_gradcam_prints_nothing_extra_for_a_varying_map(
     printed = capsys.readouterr().out
     assert "Grad-CAM:" not in printed
     assert f"Saved {out / 'gradcam.png'}" in printed
+
+
+def test_gradcam_creates_a_nested_output_folder(data_root, checkpoint, tmp_path):
+    # As for src.evaluate: --out figures/run1 must work when `figures` does not
+    # exist yet.
+    folder = data_root / "test" / "PNEUMONIA"
+    out = tmp_path / "figures" / "run1"
+    assert not out.parent.exists()
+
+    drawn = run_gradcam(checkpoint, folder, n=2, out=out)
+
+    assert_is_png(out / "gradcam.png")
+    assert len(drawn) == 2
+
+
+def test_gradcam_leaves_no_nested_output_folder_behind_when_the_input_is_refused(
+        checkpoint, tmp_path):
+    # The input checks run before the output folder is made, so a refused run
+    # must not leave `figures/` or `figures/run1/` behind either.
+    out = tmp_path / "figures" / "run1"
+
+    with pytest.raises(FileNotFoundError, match="image folder not found"):
+        run_gradcam(checkpoint, tmp_path / "no_such_folder", n=4, out=out)
+    assert not out.parent.exists()
 
 
 # --- src.gradcam: the edges of --n and --images ------------------------------

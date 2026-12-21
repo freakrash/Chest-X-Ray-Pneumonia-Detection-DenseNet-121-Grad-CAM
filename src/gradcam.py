@@ -162,7 +162,8 @@ def main(argv=None) -> list:
         transforms.Normalize(MEAN, STD),
     ])
 
-    Path(args.out).mkdir(exist_ok=True)
+    # parents=True: --out may be a nested folder such as figures/run1.
+    Path(args.out).mkdir(parents=True, exist_ok=True)
     # squeeze=False keeps `axes` two-dimensional (2 rows x len(paths) columns)
     # for a single image too; by default plt.subplots(2, 1) returns a
     # one-dimensional array and axes[0, i] below fails.
