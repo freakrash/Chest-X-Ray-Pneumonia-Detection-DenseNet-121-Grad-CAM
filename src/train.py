@@ -14,9 +14,13 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
+from sklearn.metrics import roc_auc_score
 from torchvision import datasets, models, transforms
 
 MEAN, STD = [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]
+
+# The validation score that decides which epoch is saved as best.pt.
+CHECKPOINT_METRIC = "auroc"
 
 
 def build_model(num_classes: int = 2, pretrained: bool = True) -> nn.Module:
@@ -44,6 +48,25 @@ def load_checkpoint(path: "str | Path", device: str) -> nn.Module:
     state = torch.load(path, map_location=device, weights_only=True)
     model.load_state_dict(state)
     return model.to(device).eval()
+
+
+@torch.no_grad()
+def validation_scores(model: nn.Module, loader, device: str) -> dict:
+    """AUROC of P(pneumonia) and argmax accuracy over every batch of `loader`.
+
+    AUROC is threshold-free, so it does not reward a model for where its
+    probabilities fall relative to 0.5; accuracy is returned for the log only.
+    """
+    model.eval()
+    probs, labels = [], []
+    for x, y in loader:
+        probs.append(torch.softmax(model(x.to(device)), dim=1)[:, 1].cpu())
+        labels.append(y)
+    probs, labels = torch.cat(probs).numpy(), torch.cat(labels).numpy()
+    if len(set(labels.tolist())) < 2:
+        raise ValueError("the validation split needs both classes to compute AUROC")
+    return {"auroc": float(roc_auc_score(labels, probs)),
+            "accuracy": float(((probs > 0.5) == labels).mean())}
 
 
 def get_loaders(root: str, batch_size: int):
@@ -92,7 +115,7 @@ def main():
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs)
 
     Path(args.out).mkdir(exist_ok=True)
-    best_acc = 0.0
+    best = float("-inf")  # the first epoch is always saved
 
     for epoch in range(args.epochs):
         model.train()
@@ -104,20 +127,13 @@ def main():
             opt.step()
         sched.step()
 
-        model.eval()
-        correct = total = 0
-        with torch.no_grad():
-            for x, y in val_dl:
-                x, y = x.to(device), y.to(device)
-                correct += (model(x).argmax(1) == y).sum().item()
-                total += y.size(0)
-        acc = correct / total
-        print(f"epoch {epoch+1:02d} | val acc {acc:.4f}")
-        if acc > best_acc:
-            best_acc = acc
+        scores = validation_scores(model, val_dl, device)
+        print(f"epoch {epoch+1:02d} | val AUROC {scores['auroc']:.4f} | val acc {scores['accuracy']:.4f}")
+        if scores[CHECKPOINT_METRIC] > best:
+            best = scores[CHECKPOINT_METRIC]
             torch.save(model.state_dict(), Path(args.out) / "best.pt")
 
-    print(f"Best val accuracy: {best_acc:.4f}")
+    print(f"Best val {CHECKPOINT_METRIC.upper()}: {best:.4f}")
 
 
 if __name__ == "__main__":

@@ -20,8 +20,8 @@ The test metrics, the ROC curve and a Grad-CAM figure will be added here once a 
 
 Two limits of the current code to keep in mind when results are added:
 
-- Sensitivity and specificity are computed at a fixed probability threshold of 0.5; no operating point is tuned.
-- The saved checkpoint is the epoch with the highest validation accuracy, not the highest AUROC or sensitivity.
+- Sensitivity and specificity are reported at a stated operating point: an image counts as pneumonia when P(pneumonia) exceeds `--threshold` (default 0.5), and `src/evaluate.py` prints the threshold with the results. No threshold is tuned automatically. If one is chosen, choose it on the validation split before looking at the test split; a threshold read off the test ROC makes the test sensitivity and specificity optimistic.
+- The saved checkpoint is the epoch with the highest validation AUROC (accuracy is still printed each epoch). The Kaggle validation split has only 16 images, so this choice is noisy, and AUROC needs both classes in it (the script stops with a clear error otherwise).
 
 ## Usage
 
@@ -30,7 +30,7 @@ pip install -r requirements.txt
 # Download & extract the Kaggle dataset to ./data (train/val/test/{NORMAL,PNEUMONIA})
 
 python -m src.train    --data-root ./data --epochs 15
-python -m src.evaluate --data-root ./data --checkpoint checkpoints/best.pt
+python -m src.evaluate --data-root ./data --checkpoint checkpoints/best.pt   # add --threshold 0.3 for another operating point
 python -m src.gradcam  --checkpoint checkpoints/best.pt --images data/test/PNEUMONIA
 ```
 
@@ -51,7 +51,7 @@ The same tests run on every push through GitHub Actions (`.github/workflows/test
 
 `tests/test_checkpoint.py` saves a randomly initialised DenseNet-121 the way `src.train` saves `best.pt` and loads it back with `load_checkpoint`: every parameter and buffer equals the saved one, the model is in eval mode and gives the same outputs, no ImageNet weights are requested, and a checkpoint with a different head or a missing weight is refused.
 
-`tests/test_scripts.py` runs `src.evaluate` and `src.gradcam` end to end on a temporary folder of random JPEGs in the expected layout and a randomly initialised DenseNet-121 saved the same way: both scripts run through on the CPU, write `roc.png` and `gradcam.png`, and download nothing. The confusion-matrix counts, sensitivity, specificity and AUROC reported by `src.evaluate` are checked against the same quantities computed one image at a time from the loaded model (its classifier bias is shifted so that predictions fall on both sides of the 0.5 threshold), and the P(pneumonia) shown over each Grad-CAM heatmap is checked against the same per-image values. The edges of `src.gradcam` are covered too: a single image (`--n 1`) is drawn, `--n` beyond the number of files draws every file, and a missing folder, a folder without `*.jpeg` files and `--n` below 1 are refused with a clear message before anything is written. Both scripts are also run with a two-level `--out` whose parent folder does not exist, and `src.evaluate` with one that already holds another file. With an all-zero map the script still draws the figure and reports every image it occurs in; a varying map adds no such note. The training script has no such test yet.
+`tests/test_scripts.py` runs `src.evaluate` and `src.gradcam` end to end on a temporary folder of random JPEGs in the expected layout and a randomly initialised DenseNet-121 saved the same way: both scripts run through on the CPU, write `roc.png` and `gradcam.png`, and download nothing. The confusion-matrix counts, sensitivity, specificity and AUROC reported by `src.evaluate` are checked against the same quantities computed one image at a time from the loaded model (its classifier bias is shifted so that predictions fall on both sides of the 0.5 threshold), and the P(pneumonia) shown over each Grad-CAM heatmap is checked against the same per-image values. The edges of `src.gradcam` are covered too: a single image (`--n 1`) is drawn, `--n` beyond the number of files draws every file, and a missing folder, a folder without `*.jpeg` files and `--n` below 1 are refused with a clear message before anything is written. Both scripts are also run with a two-level `--out` whose parent folder does not exist, and `src.evaluate` with one that already holds another file. With an all-zero map the script still draws the figure and reports every image it occurs in; a varying map adds no such note. `tests/test_validation.py` checks the validation scores that choose the checkpoint against hand-computed AUROC and accuracy, using fixed probabilities and no images: a model that ranks every case correctly but calls them all normal (accuracy 0.5, AUROC 1) is preferred over one with higher accuracy but a misranked pair (accuracy 0.75, AUROC 0.75). `src.evaluate` is also run with a threshold other than 0.5, and thresholds of 0, 1 or outside that range are refused. The training loop itself has no end-to-end test yet.
 
 ## Structure
 

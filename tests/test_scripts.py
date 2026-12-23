@@ -341,3 +341,40 @@ def test_gradcam_refuses_n_below_1(data_root, checkpoint, tmp_path, n, capsys):
     assert exit_info.value.code == 2            # argparse's usage error
     assert "--n" in capsys.readouterr().err
     assert not out.exists()
+
+
+def test_evaluate_uses_and_reports_the_stated_threshold(data_root, checkpoint, tmp_path, capsys):
+    probs, labels = expected_probabilities(data_root, checkpoint)
+    # Midway between the second- and third-lowest probability, so that rounding
+    # differences between batched and one-by-one inference cannot flip an image.
+    lo, hi = np.sort(probs)[1:3]
+    assert hi - lo > 1e-4
+    threshold = float((lo + hi) / 2)
+    assert threshold != 0.5
+    preds = probs > threshold
+    expected_sensitivity = (preds & (labels == 1)).sum() / (labels == 1).sum()
+    expected_specificity = (~preds & (labels == 0)).sum() / (labels == 0).sum()
+
+    metrics = evaluate.main(["--data-root", str(data_root), "--checkpoint", str(checkpoint),
+                             "--out", str(tmp_path / "figures"), "--num-workers", "0",
+                             "--threshold", str(threshold)])
+
+    assert metrics["threshold"] == threshold
+    assert metrics["sensitivity"] == pytest.approx(expected_sensitivity)
+    assert metrics["specificity"] == pytest.approx(expected_specificity)
+    assert f"P(pneumonia) > {threshold:.4f}" in capsys.readouterr().out
+
+
+def test_evaluate_reports_threshold_half_by_default(data_root, checkpoint, tmp_path, capsys):
+    metrics = run_evaluate(data_root, checkpoint, tmp_path / "figures")
+    assert metrics["threshold"] == 0.5
+    assert "P(pneumonia) > 0.5000" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("threshold", ["0", "1", "-0.2", "1.5"])
+def test_evaluate_refuses_a_threshold_outside_0_1(data_root, checkpoint, tmp_path, threshold):
+    with pytest.raises(SystemExit) as exit_info:
+        evaluate.main(["--data-root", str(data_root), "--checkpoint", str(checkpoint),
+                       "--out", str(tmp_path / "figures"), "--threshold", threshold])
+    assert exit_info.value.code == 2
+    assert not (tmp_path / "figures").exists()

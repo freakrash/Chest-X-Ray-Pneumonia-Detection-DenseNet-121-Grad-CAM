@@ -24,8 +24,8 @@ def main(argv=None) -> dict:
     """Evaluate the checkpoint on `<data-root>/test` and save the ROC curve.
 
     `argv` is the list of command-line arguments; `None` means `sys.argv[1:]`.
-    Returns the reported metrics: `auroc`, `sensitivity`, `specificity` and the
-    confusion-matrix counts `tn`, `fp`, `fn`, `tp`.
+    Returns the reported metrics: `threshold`, `auroc`, `sensitivity`,
+    `specificity` and the confusion-matrix counts `tn`, `fp`, `fn`, `tp`.
     """
     p = argparse.ArgumentParser()
     p.add_argument("--data-root", required=True)
@@ -33,7 +33,12 @@ def main(argv=None) -> dict:
     p.add_argument("--out", default="figures")
     p.add_argument("--num-workers", type=int, default=4,
                    help="DataLoader worker processes; 0 loads the images in the main process")
+    p.add_argument("--threshold", type=float, default=0.5,
+                   help="operating point: an image counts as pneumonia when P(pneumonia) "
+                        "exceeds this value (strictly between 0 and 1)")
     args = p.parse_args(argv)
+    if not 0.0 < args.threshold < 1.0:
+        p.error("--threshold must be strictly between 0 and 1")
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     tf = transforms.Compose([
@@ -53,7 +58,7 @@ def main(argv=None) -> dict:
             probs.extend(out.cpu().numpy())
             labels.extend(y.numpy())
     probs, labels = np.array(probs), np.array(labels)
-    preds = (probs > 0.5).astype(int)
+    preds = (probs > args.threshold).astype(int)
 
     tn, fp, fn, tp = (int(v) for v in confusion_matrix(labels, preds).ravel())
     auroc = roc_auc_score(labels, probs)
@@ -61,6 +66,7 @@ def main(argv=None) -> dict:
     specificity = tn / (tn + fp)
 
     print(f"AUROC:       {auroc:.4f}")
+    print(f"Operating point: P(pneumonia) > {args.threshold:.4f}")
     print(f"Sensitivity: {sensitivity:.4f}  (recall on pneumonia)")
     print(f"Specificity: {specificity:.4f}")
     print(f"Confusion matrix: TN={tn} FP={fp} FN={fn} TP={tp}")
@@ -79,7 +85,7 @@ def main(argv=None) -> dict:
     plt.close(fig)
     print(f"Saved {args.out}/roc.png")
 
-    return {"auroc": float(auroc), "sensitivity": float(sensitivity),
+    return {"threshold": args.threshold, "auroc": float(auroc), "sensitivity": float(sensitivity),
             "specificity": float(specificity), "tn": tn, "fp": fp, "fn": fn, "tp": tp}
 
 
